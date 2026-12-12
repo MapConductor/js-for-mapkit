@@ -48,6 +48,9 @@ export class MapKitViewState
     this._mapDesignType = value;
     const controller = this.attachedMapController as { setMapDesignType?: (design: MapKitMapDesignTypeInterface) => void } | null;
     controller?.setMapDesignType?.(value);
+    // Tells a view that only redraws on tracked changes (Vue) that the design
+    // changed. Optional call: a js-sdk-core without it (0.5.0) simply has no listener.
+    this.notifyMapDesignTypeChanged?.();
   }
 
   // If zoom/bearing/tilt are all 0, treat as a position-only update (matches Android/iOS).
