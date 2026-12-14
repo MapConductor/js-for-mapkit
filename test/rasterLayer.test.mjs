@@ -101,3 +101,42 @@ test('visible=false keeps nothing on the map; showing again re-adds; removal and
     await f.c.clear();
     assert.equal(f.map.tileOverlays.length, 0);
 });
+
+// MapKit JS draws tile overlays in the order they were added. A layer shown again (or added
+// later with a lower zIndex) has to be put back under the ones above it.
+const urls = (map) => map.tileOverlays.map((o) => o.urlTemplate(0, 0, 0));
+const at = (name, o = {}) => layer(name, { source: xyz({ template: `https://${name}/{z}/{x}/{y}` }), ...o });
+
+test('overlays are stacked by zIndex, equal values in the order they were added', async () => {
+    const f = fixture();
+    await f.c.composition([at('top', { zIndex: 1 }), at('bottom', { zIndex: 0 }), at('also-top', { zIndex: 1 })]);
+    assert.deepEqual(urls(f.map), ['https://bottom/0/0/0', 'https://top/0/0/0', 'https://also-top/0/0/0']);
+});
+
+test('a layer hidden and shown again goes back under the layers above it', async () => {
+    const f = fixture();
+    const photo = at('photo', { zIndex: 0 });
+    const features = at('features', { zIndex: 1 });
+    await f.c.composition([photo, features]);
+
+    photo.visible = false;
+    await f.c.update(photo);
+    assert.deepEqual(urls(f.map), ['https://features/0/0/0']);
+
+    photo.visible = true;
+    assert.ok(f.c.has(photo));
+    await f.c.update(photo);
+    assert.deepEqual(urls(f.map), ['https://photo/0/0/0', 'https://features/0/0/0']);
+});
+
+test('a zIndex change moves the overlay without recreating it', async () => {
+    const f = fixture();
+    const a = at('a', { zIndex: 0 });
+    const b = at('b', { zIndex: 1 });
+    await f.c.composition([a, b]);
+    const overlay = f.map.tileOverlays[0];
+    a.zIndex = 2;
+    await f.c.update(a);
+    assert.deepEqual(urls(f.map), ['https://b/0/0/0', 'https://a/0/0/0']);
+    assert.equal(f.map.tileOverlays[1], overlay);
+});

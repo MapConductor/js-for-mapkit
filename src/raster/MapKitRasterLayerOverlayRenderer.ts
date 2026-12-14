@@ -1,6 +1,9 @@
 import {
   RasterLayerEntity,
   TileScheme,
+  CIRCLE_TILE_LAYER_ID,
+  POLYGON_TILE_LAYER_ID,
+  POLYLINE_TILE_LAYER_ID,
   type MapCameraPosition,
   type RasterLayerAddParams,
   type RasterLayerChangeParams,
@@ -20,6 +23,14 @@ const DEFAULT_MAX_ZOOM = 22;
  * applied through the overlay's own `opacity` property.
  */
 export class MapKitRasterLayerOverlayRenderer implements RasterLayerOverlayRenderer<MapKitActualRasterLayer> {
+  /**
+   * Where each overlay belongs. MapKit JS draws tile overlays in the order they were added and
+   * has no z-index of its own, so a layer shown again would land on top of everything;
+   * onPostProcess puts them back in this order.
+   */
+  private readonly stacking = new Map<MapKitActualRasterLayer, { zIndex: number; sequence: number }>();
+  private sequence = 0;
+
   constructor(readonly holder: MapKitViewHolder) {}
 
   private get map(): mapkit.Map {
@@ -30,10 +41,12 @@ export class MapKitRasterLayerOverlayRenderer implements RasterLayerOverlayRende
     const overlay = this.buildOverlay(entity.state);
     if (!overlay) return null;
     this.map.addTileOverlay(overlay);
+    this.stacking.set(overlay, { zIndex: stackingZIndex(entity.state), sequence: ++this.sequence });
     return overlay;
   }
 
   removeRasterLayer(overlay: MapKitActualRasterLayer): void {
+    this.stacking.delete(overlay);
     this.map.removeTileOverlay(overlay);
   }
 
@@ -56,6 +69,8 @@ export class MapKitRasterLayerOverlayRenderer implements RasterLayerOverlayRende
       // last drawn rather than the two sources.
       if (prev.layer && prev.fingerPrint.source === current.fingerPrint.source) {
         prev.layer.opacity = normalizeOpacity(current.state.opacity);
+        const place = this.stacking.get(prev.layer);
+        if (place) place.zIndex = stackingZIndex(current.state);
         return prev.layer;
       }
       if (prev.layer) this.removeRasterLayer(prev.layer);
@@ -71,7 +86,19 @@ export class MapKitRasterLayerOverlayRenderer implements RasterLayerOverlayRende
 
   async onCameraChanged(_mapCameraPosition: MapCameraPosition): Promise<void> {}
 
-  async onPostProcess(): Promise<void> {}
+  async onPostProcess(): Promise<void> {
+    const current = this.map.tileOverlays;
+    const ours = current.filter((overlay) => this.stacking.has(overlay));
+    const sorted = [...ours].sort((a, b) => {
+      const pa = this.stacking.get(a)!;
+      const pb = this.stacking.get(b)!;
+      return pa.zIndex - pb.zIndex || pa.sequence - pb.sequence;
+    });
+    if (sorted.every((overlay, i) => overlay === ours[i])) return;
+    // Overlays added by anyone else keep their places.
+    let next = 0;
+    this.map.tileOverlays = current.map((overlay) => (this.stacking.has(overlay) ? sorted[next++] : overlay));
+  }
 
   private buildOverlay(state: RasterLayerState): MapKitActualRasterLayer | null {
     const source = state.source;
@@ -108,6 +135,25 @@ export class MapKitRasterLayerOverlayRenderer implements RasterLayerOverlayRende
         .replace(/\{z\}/g, String(z));
     };
     return new mapkit.TileOverlay(urlForTile, { minimumZ, maximumZ, opacity });
+  }
+}
+
+/**
+ * A raster's place among the overlays. Marker, polygon, circle and polyline tiles are mounted as
+ * rasters but belong above the app's own, in band order.
+ */
+function stackingZIndex(state: RasterLayerState): number {
+  switch (state.id) {
+    case 'mc-marker-tiles':
+      return Number.POSITIVE_INFINITY;
+    case POLYLINE_TILE_LAYER_ID:
+      return Number.MAX_VALUE;
+    case CIRCLE_TILE_LAYER_ID:
+      return Number.MAX_SAFE_INTEGER * 2;
+    case POLYGON_TILE_LAYER_ID:
+      return Number.MAX_SAFE_INTEGER;
+    default:
+      return state.zIndex;
   }
 }
 
