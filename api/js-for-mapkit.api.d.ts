@@ -353,6 +353,13 @@ declare class MapKitGroundImageController extends GroundImageController<MapKitGr
  */
 declare class MapKitRasterLayerOverlayRenderer implements RasterLayerOverlayRenderer<MapKitActualRasterLayer> {
     readonly holder: MapKitViewHolder;
+    /**
+     * Where each overlay belongs. MapKit JS draws tile overlays in the order they were added and
+     * has no z-index of its own, so a layer shown again would land on top of everything;
+     * onPostProcess puts them back in this order.
+     */
+    private readonly stacking;
+    private sequence;
     constructor(holder: MapKitViewHolder);
     private get map();
     createRasterLayer(entity: RasterLayerEntity<MapKitActualRasterLayer>): MapKitActualRasterLayer | null;
